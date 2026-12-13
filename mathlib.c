@@ -22,6 +22,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "quakedef.h"
 
 #include <math.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#define MATHLIB_USE_NEON 1
+#endif
 
 vec3_t vec3_origin = {0,0,0};
 float ixtable[4096];
@@ -332,6 +336,17 @@ int BoxOnPlaneSide(const vec3_t emins, const vec3_t emaxs, const mplane_t *p)
 {
 	if (p->type < 3)
 		return ((emaxs[p->type] >= p->dist) | ((emins[p->type] < p->dist) << 1));
+#ifdef MATHLIB_USE_NEON
+	{
+		float32x4_t n = vld1q_f32(p->normal);
+		float32x4_t mn = { emins[0], emins[1], emins[2], 0.0f };
+		float32x4_t mx = { emaxs[0], emaxs[1], emaxs[2], 0.0f };
+		uint32x4_t neg = vcltq_f32(n, vdupq_n_f32(0.0f));
+		float dist1 = vaddvq_f32(vmulq_f32(n, vbslq_f32(neg, mn, mx)));
+		float dist2 = vaddvq_f32(vmulq_f32(n, vbslq_f32(neg, mx, mn)));
+		return ((dist1 >= p->dist) | ((dist2 < p->dist) << 1));
+	}
+#else
 	switch(p->signbits)
 	{
 	default:
@@ -344,6 +359,7 @@ int BoxOnPlaneSide(const vec3_t emins, const vec3_t emaxs, const mplane_t *p)
 	case 6: return (((p->normal[0] * emaxs[0] + p->normal[1] * emins[1] + p->normal[2] * emins[2]) >= p->dist) | (((p->normal[0] * emins[0] + p->normal[1] * emaxs[1] + p->normal[2] * emaxs[2]) < p->dist) << 1));
 	case 7: return (((p->normal[0] * emins[0] + p->normal[1] * emins[1] + p->normal[2] * emins[2]) >= p->dist) | (((p->normal[0] * emaxs[0] + p->normal[1] * emaxs[1] + p->normal[2] * emaxs[2]) < p->dist) << 1));
 	}
+#endif
 }
 
 #if 0
