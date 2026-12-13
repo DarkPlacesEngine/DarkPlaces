@@ -21,6 +21,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "quakedef.h"
 #include "snd_main.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#define SND_MIX_USE_NEON 1
+#endif
+
 extern cvar_t snd_softclip;
 
 static portable_sampleframe_t paintbuffer[PAINTBUFFER_SIZE];
@@ -190,6 +195,15 @@ static void S_ConvertPaintBuffer(portable_sampleframe_t *painted_ptr, void *rb_p
 		short *snd_out = (short*)rb_ptr;
 		if (nchannels == 8)  // 7.1 surround
 		{
+#ifdef SND_MIX_USE_NEON
+			float32x4_t vscale = vdupq_n_f32(32768.0f);
+			for (i = 0; i < nbframes; i++, painted_ptr++, snd_out += 8)
+			{
+				int32x4_t lo = vcvtq_s32_f32(vmulq_f32(vld1q_f32(&painted_ptr->sample[0]), vscale));
+				int32x4_t hi = vcvtq_s32_f32(vmulq_f32(vld1q_f32(&painted_ptr->sample[4]), vscale));
+				vst1q_s16(snd_out, vqmovn_high_s32(vqmovn_s32(lo), hi));
+			}
+#else
 			for (i = 0;i < nbframes;i++, painted_ptr++)
 			{
 				val = (int)(painted_ptr->sample[0] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
@@ -201,6 +215,7 @@ static void S_ConvertPaintBuffer(portable_sampleframe_t *painted_ptr, void *rb_p
 				val = (int)(painted_ptr->sample[6] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
 				val = (int)(painted_ptr->sample[7] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
 			}
+#endif
 		}
 		else if (nchannels == 6)  // 5.1 surround
 		{
@@ -216,6 +231,14 @@ static void S_ConvertPaintBuffer(portable_sampleframe_t *painted_ptr, void *rb_p
 		}
 		else if (nchannels == 4)  // 4.0 surround
 		{
+#ifdef SND_MIX_USE_NEON
+			float32x4_t vscale = vdupq_n_f32(32768.0f);
+			for (i = 0; i < nbframes; i++, painted_ptr++, snd_out += 4)
+			{
+				int32x4_t v = vcvtq_s32_f32(vmulq_f32(vld1q_f32(&painted_ptr->sample[0]), vscale));
+				vst1_s16(snd_out, vqmovn_s32(v));
+			}
+#else
 			for (i = 0; i < nbframes; i++, painted_ptr++)
 			{
 				val = (int)(painted_ptr->sample[0] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
@@ -223,14 +246,32 @@ static void S_ConvertPaintBuffer(portable_sampleframe_t *painted_ptr, void *rb_p
 				val = (int)(painted_ptr->sample[2] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
 				val = (int)(painted_ptr->sample[3] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
 			}
+#endif
 		}
 		else if (nchannels == 2)  // 2.0 stereo
 		{
+#ifdef SND_MIX_USE_NEON
+			float32x4_t vscale = vdupq_n_f32(32768.0f);
+			for (i = 0; i + 4 <= nbframes; i += 4, painted_ptr += 4, snd_out += 8)
+			{
+				float32x4_t f0 = vcombine_f32(vld1_f32(painted_ptr[0].sample), vld1_f32(painted_ptr[1].sample));
+				float32x4_t f1 = vcombine_f32(vld1_f32(painted_ptr[2].sample), vld1_f32(painted_ptr[3].sample));
+				int32x4_t s0 = vcvtq_s32_f32(vmulq_f32(f0, vscale));
+				int32x4_t s1 = vcvtq_s32_f32(vmulq_f32(f1, vscale));
+				vst1q_s16(snd_out, vqmovn_high_s32(vqmovn_s32(s0), s1));
+			}
+			for (; i < nbframes; i++, painted_ptr++)
+			{
+				val = (int)(painted_ptr->sample[0] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
+				val = (int)(painted_ptr->sample[1] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
+			}
+#else
 			for (i = 0; i < nbframes; i++, painted_ptr++)
 			{
 				val = (int)(painted_ptr->sample[0] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
 				val = (int)(painted_ptr->sample[1] * 32768.0f);*snd_out++ = bound(-32768, val, 32767);
 			}
+#endif
 		}
 		else if (nchannels == 1)  // 1.0 mono
 		{
@@ -539,6 +580,20 @@ void S_MixToBuffer(void *stream, unsigned int bufferframes)
 						if (snd_speakerlayout.channels > 2)
 						{
 							// surround mixing
+#ifdef SND_MIX_USE_NEON
+							float32x4_t vvol0 = vld1q_f32(&vol[0]);
+							float32x4_t vvol1 = vld1q_f32(&vol[4]);
+							for (i = 0; i < count; i++, paint++)
+							{
+								float l1 = indexfrac * (1.0f / 65536.0f);
+								float s0 = fetchsampleframe[0] * (1.0f - l1) + fetchsampleframe[1] * l1;
+								vst1q_f32(&paint->sample[0], vfmaq_n_f32(vld1q_f32(&paint->sample[0]), vvol0, s0));
+								vst1q_f32(&paint->sample[4], vfmaq_n_f32(vld1q_f32(&paint->sample[4]), vvol1, s0));
+								indexfrac += indexfracstep;
+								fetchsampleframe += (indexfrac >> 16);
+								indexfrac &= 0xFFFF;
+							}
+#else
 							for (i = 0;i < count;i++, paint++)
 							{
 								lerp[1] = indexfrac * (1.0f / 65536.0f);
@@ -562,6 +617,27 @@ void S_MixToBuffer(void *stream, unsigned int bufferframes)
 						else
 						{
 							// stereo mixing
+#ifdef SND_MIX_USE_NEON
+							float32x2_t vvol2 = vld1_f32(vol);
+							if (indexfracstep == 65536 && indexfrac == 0)
+							{
+								for (i = 0; i < count; i++, paint++, fetchsampleframe += 2)
+									vst1_f32(paint->sample, vfma_f32(vld1_f32(paint->sample), vld1_f32(fetchsampleframe), vvol2));
+							}
+							else
+							{
+								for (i = 0; i < count; i++, paint++)
+								{
+									float l1 = indexfrac * (1.0f / 65536.0f);
+									float l0 = 1.0f - l1;
+									float32x2_t s = vfma_n_f32(vmul_n_f32(vld1_f32(fetchsampleframe), l0), vld1_f32(fetchsampleframe + 2), l1);
+									vst1_f32(paint->sample, vfma_f32(vld1_f32(paint->sample), s, vvol2));
+									indexfrac += indexfracstep;
+									fetchsampleframe += 2 * (indexfrac >> 16);
+									indexfrac &= 0xFFFF;
+								}
+							}
+#else
 							for (i = 0;i < count;i++, paint++)
 							{
 								lerp[1] = indexfrac * (1.0f / 65536.0f);
@@ -574,6 +650,7 @@ void S_MixToBuffer(void *stream, unsigned int bufferframes)
 								fetchsampleframe += 2 * (indexfrac >> 16);
 								indexfrac &= 0xFFFF;
 							}
+#endif
 						}
 					}
 					else if (sfx->format.channels == 1)
@@ -602,10 +679,40 @@ void S_MixToBuffer(void *stream, unsigned int bufferframes)
 								fetchsampleframe += (indexfrac >> 16);
 								indexfrac &= 0xFFFF;
 							}
+#endif
 						}
 						else
 						{
 							// stereo mixing
+#ifdef SND_MIX_USE_NEON
+							float32x2_t vvol2 = vld1_f32(vol);
+							if (indexfracstep == 65536 && indexfrac == 0)
+							{
+								for (i = 0; i + 4 <= count; i += 4, paint += 4, fetchsampleframe += 4)
+								{
+									float32x4_t samples4 = vld1q_f32(fetchsampleframe);
+									vst1_f32(paint[0].sample, vfma_laneq_f32(vld1_f32(paint[0].sample), vvol2, samples4, 0));
+									vst1_f32(paint[1].sample, vfma_laneq_f32(vld1_f32(paint[1].sample), vvol2, samples4, 1));
+									vst1_f32(paint[2].sample, vfma_laneq_f32(vld1_f32(paint[2].sample), vvol2, samples4, 2));
+									vst1_f32(paint[3].sample, vfma_laneq_f32(vld1_f32(paint[3].sample), vvol2, samples4, 3));
+								}
+								for (; i < count; i++, paint++, fetchsampleframe++)
+									vst1_f32(paint->sample, vfma_n_f32(vld1_f32(paint->sample), vvol2, fetchsampleframe[0]));
+							}
+							else
+							{
+								for (i = 0; i < count; i++, paint++)
+								{
+									lerp[1] = indexfrac * (1.0f / 65536.0f);
+									lerp[0] = 1.0f - lerp[1];
+									sample[0] = fetchsampleframe[0] * lerp[0] + fetchsampleframe[1] * lerp[1];
+									vst1_f32(paint->sample, vfma_n_f32(vld1_f32(paint->sample), vvol2, sample[0]));
+									indexfrac += indexfracstep;
+									fetchsampleframe += (indexfrac >> 16);
+									indexfrac &= 0xFFFF;
+								}
+							}
+#else
 							for (i = 0;i < count;i++, paint++)
 							{
 								lerp[1] = indexfrac * (1.0f / 65536.0f);
@@ -617,6 +724,7 @@ void S_MixToBuffer(void *stream, unsigned int bufferframes)
 								fetchsampleframe += (indexfrac >> 16);
 								indexfrac &= 0xFFFF;
 							}
+#endif
 						}
 					}
 				}

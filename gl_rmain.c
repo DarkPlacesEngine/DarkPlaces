@@ -22,6 +22,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "quakedef.h"
 #include "r_shadow.h"
 #include "polygon.h"
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#define R_CULL_USE_NEON 1
+#endif
 #include "image.h"
 #include "ft2.h"
 #include "csprogs.h"
@@ -3453,6 +3457,46 @@ static qbool _R_CullBox(const vec3_t mins, const vec3_t maxs, int numplanes, con
 	vec3_t corner;
 	if (r_trippy.integer)
 		return false;
+#ifdef R_CULL_USE_NEON
+	if (numplanes >= 4 && (ignore < 0 || ignore >= 4))
+	{
+		float32x4_t vminx = vdupq_n_f32(mins[0]), vmaxx = vdupq_n_f32(maxs[0]);
+		float32x4_t vminy = vdupq_n_f32(mins[1]), vmaxy = vdupq_n_f32(maxs[1]);
+		float32x4_t vminz = vdupq_n_f32(mins[2]), vmaxz = vdupq_n_f32(maxs[2]);
+		float32x4_t zero = vdupq_n_f32(0.0f);
+		for (i = 0; i + 4 <= numplanes && (ignore < i || ignore >= i + 4); i += 4)
+		{
+			float32x4_t p0 = vld1q_f32(planes[i + 0].normal);
+			float32x4_t p1 = vld1q_f32(planes[i + 1].normal);
+			float32x4_t p2 = vld1q_f32(planes[i + 2].normal);
+			float32x4_t p3 = vld1q_f32(planes[i + 3].normal);
+			float32x4_t t0 = vtrn1q_f32(p0, p1);
+			float32x4_t t1 = vtrn2q_f32(p0, p1);
+			float32x4_t t2 = vtrn1q_f32(p2, p3);
+			float32x4_t t3 = vtrn2q_f32(p2, p3);
+			float32x4_t nx = vcombine_f32(vget_low_f32(t0), vget_low_f32(t2));
+			float32x4_t ny = vcombine_f32(vget_low_f32(t1), vget_low_f32(t3));
+			float32x4_t nz = vcombine_f32(vget_high_f32(t0), vget_high_f32(t2));
+			float32x4_t nd = vcombine_f32(vget_high_f32(t1), vget_high_f32(t3));
+			float32x4_t bx = vbslq_f32(vcltq_f32(nx, zero), vminx, vmaxx);
+			float32x4_t by = vbslq_f32(vcltq_f32(ny, zero), vminy, vmaxy);
+			float32x4_t bz = vbslq_f32(vcltq_f32(nz, zero), vminz, vmaxz);
+			float32x4_t dot = vfmaq_f32(vfmaq_f32(vmulq_f32(nx, bx), ny, by), nz, bz);
+			if (vmaxvq_u32(vcltq_f32(dot, nd)) != 0)
+				return true;
+		}
+		for (; i < numplanes; i++)
+		{
+			if (i == ignore)
+				continue;
+			p = planes + i;
+			R_GetCornerOfBox(corner, mins, maxs, p->signbits);
+			if (DotProduct(p->normal, corner) < p->dist)
+				return true;
+		}
+		return false;
+	}
+#endif
 	for (i = 0;i < numplanes;i++)
 	{
 		if(i == ignore)

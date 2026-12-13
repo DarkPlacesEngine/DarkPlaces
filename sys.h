@@ -112,6 +112,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #  define SSE2_PRESENT
 # elif defined(__powerpc__)
 #  define DP_ARCH_STR		"ppc"
+# elif defined(__aarch64__) || defined(__arm64__)
+#  define DP_ARCH_STR		"arm64"
+#  if defined(__ARM_NEON) || defined(__MACH__)
+#   define NEON_POSSIBLE
+#  endif
 # endif
 #elif defined(_WIN64)
 # define DP_ARCH_STR		"x86_64"

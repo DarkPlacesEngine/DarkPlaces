@@ -5,6 +5,10 @@
 #include <SDL.h>
 
 #include "darkplaces.h"
+#ifdef __APPLE__
+#include <pthread.h>
+#include <pthread/qos.h>
+#endif
 
 #ifdef WIN32
 #ifdef _MSC_VER
@@ -72,5 +76,8 @@ void Sys_SDL_Delay (unsigned int milliseconds)
 
 int main(int argc, char *argv[])
 {
+#ifdef __APPLE__
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
 	return Sys_Main(argc, argv);
 }

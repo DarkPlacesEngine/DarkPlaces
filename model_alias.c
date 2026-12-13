@@ -25,10 +25,16 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifdef SSE_POSSIBLE
 #include "mod_skeletal_animatevertices_sse.h"
 #endif
+#ifdef NEON_POSSIBLE
+#include "mod_skeletal_animatevertices_neon.h"
+#endif
 
 #ifdef SSE_POSSIBLE
 static qbool r_skeletal_use_sse_defined = false;
 cvar_t r_skeletal_use_sse = {CF_CLIENT, "r_skeletal_use_sse", "1", "use SSE for skeletal model animation"};
+#endif
+#ifdef NEON_POSSIBLE
+cvar_t r_skeletal_use_neon = {CF_CLIENT, "r_skeletal_use_neon", "1", "use ARM NEON for skeletal model animation"};
 #endif
 cvar_t r_skeletal_debugbone = {CF_CLIENT, "r_skeletal_debugbone", "-1", "development cvar for testing skeletal model code"};
 cvar_t r_skeletal_debugbonecomponent = {CF_CLIENT, "r_skeletal_debugbonecomponent", "3", "development cvar for testing skeletal model code"};
@@ -183,6 +189,13 @@ static void Mod_Skeletal_AnimateVertices(const model_t * RESTRICT model, const f
 			return;
 		}
 #endif
+#ifdef NEON_POSSIBLE
+	if(r_skeletal_use_neon.integer)
+	{
+		Mod_Skeletal_AnimateVertices_NEON(model, frameblend, skeleton, vertex3f, normal3f, svector3f, tvector3f);
+		return;
+	}
+#endif
 	Mod_Skeletal_AnimateVertices_Generic(model, frameblend, skeleton, vertex3f, normal3f, svector3f, tvector3f);
 }
 
@@ -208,6 +221,9 @@ void Mod_AliasInit (void)
 	}
 	else
 		Con_Printf("Skeletal animation uses generic code path (SSE disabled or not detected)\n");
+#elif defined(NEON_POSSIBLE)
+	Con_Printf("Skeletal animation uses ARM NEON SIMD code path\n");
+	Cvar_RegisterVariable(&r_skeletal_use_neon);
 #else
 	Con_Printf("Skeletal animation uses generic code path (SSE not compiled in)\n");
 #endif

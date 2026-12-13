@@ -1,6 +1,24 @@
 #include "darkplaces.h"
 #include <math.h>
 
+#if defined(__aarch64__) && !defined(MATRIX4x4_OPENGLORIENTATION)
+#include <arm_neon.h>
+#define MATRIX4x4_USE_NEON 1
+
+static inline void matrix4x4_neon_transpose(float32x4_t *r0, float32x4_t *r1,
+                                            float32x4_t *r2, float32x4_t *r3)
+{
+	float32x4_t t0 = vtrn1q_f32(*r0, *r1);
+	float32x4_t t1 = vtrn2q_f32(*r0, *r1);
+	float32x4_t t2 = vtrn1q_f32(*r2, *r3);
+	float32x4_t t3 = vtrn2q_f32(*r2, *r3);
+	*r0 = vcombine_f32(vget_low_f32(t0), vget_low_f32(t2));
+	*r1 = vcombine_f32(vget_low_f32(t1), vget_low_f32(t3));
+	*r2 = vcombine_f32(vget_high_f32(t0), vget_high_f32(t2));
+	*r3 = vcombine_f32(vget_high_f32(t1), vget_high_f32(t3));
+}
+#endif
+
 #ifdef _MSC_VER
 #pragma warning(disable : 4244)     // LadyHavoc: MSVC++ 4 x86, double/float
 #pragma warning(disable : 4305)         // LadyHavoc: MSVC++ 6 x86, double/float
@@ -82,7 +100,24 @@ void Matrix4x4_CopyTranslateOnly (matrix4x4_t *out, const matrix4x4_t *in)
 
 void Matrix4x4_Concat (matrix4x4_t *out, const matrix4x4_t *in1, const matrix4x4_t *in2)
 {
-#ifdef MATRIX4x4_OPENGLORIENTATION
+#ifdef MATRIX4x4_USE_NEON
+	float32x4_t b0 = vld1q_f32(in2->m[0]);
+	float32x4_t b1 = vld1q_f32(in2->m[1]);
+	float32x4_t b2 = vld1q_f32(in2->m[2]);
+	float32x4_t b3 = vld1q_f32(in2->m[3]);
+	float32x4_t a0 = vld1q_f32(in1->m[0]);
+	float32x4_t a1 = vld1q_f32(in1->m[1]);
+	float32x4_t a2 = vld1q_f32(in1->m[2]);
+	float32x4_t a3 = vld1q_f32(in1->m[3]);
+	float32x4_t r0 = vfmaq_laneq_f32(vfmaq_laneq_f32(vfmaq_laneq_f32(vmulq_laneq_f32(b0, a0, 0), b1, a0, 1), b2, a0, 2), b3, a0, 3);
+	float32x4_t r1 = vfmaq_laneq_f32(vfmaq_laneq_f32(vfmaq_laneq_f32(vmulq_laneq_f32(b0, a1, 0), b1, a1, 1), b2, a1, 2), b3, a1, 3);
+	float32x4_t r2 = vfmaq_laneq_f32(vfmaq_laneq_f32(vfmaq_laneq_f32(vmulq_laneq_f32(b0, a2, 0), b1, a2, 1), b2, a2, 2), b3, a2, 3);
+	float32x4_t r3 = vfmaq_laneq_f32(vfmaq_laneq_f32(vfmaq_laneq_f32(vmulq_laneq_f32(b0, a3, 0), b1, a3, 1), b2, a3, 2), b3, a3, 3);
+	vst1q_f32(out->m[0], r0);
+	vst1q_f32(out->m[1], r1);
+	vst1q_f32(out->m[2], r2);
+	vst1q_f32(out->m[3], r3);
+#elif defined(MATRIX4x4_OPENGLORIENTATION)
 	out->m[0][0] = in1->m[0][0] * in2->m[0][0] + in1->m[1][0] * in2->m[0][1] + in1->m[2][0] * in2->m[0][2] + in1->m[3][0] * in2->m[0][3];
 	out->m[1][0] = in1->m[0][0] * in2->m[1][0] + in1->m[1][0] * in2->m[1][1] + in1->m[2][0] * in2->m[1][2] + in1->m[3][0] * in2->m[1][3];
 	out->m[2][0] = in1->m[0][0] * in2->m[2][0] + in1->m[1][0] * in2->m[2][1] + in1->m[2][0] * in2->m[2][2] + in1->m[3][0] * in2->m[2][3];
@@ -121,6 +156,17 @@ void Matrix4x4_Concat (matrix4x4_t *out, const matrix4x4_t *in1, const matrix4x4
 
 void Matrix4x4_Transpose (matrix4x4_t *out, const matrix4x4_t *in1)
 {
+#ifdef MATRIX4x4_USE_NEON
+	float32x4_t r0 = vld1q_f32(in1->m[0]);
+	float32x4_t r1 = vld1q_f32(in1->m[1]);
+	float32x4_t r2 = vld1q_f32(in1->m[2]);
+	float32x4_t r3 = vld1q_f32(in1->m[3]);
+	matrix4x4_neon_transpose(&r0, &r1, &r2, &r3);
+	vst1q_f32(out->m[0], r0);
+	vst1q_f32(out->m[1], r1);
+	vst1q_f32(out->m[2], r2);
+	vst1q_f32(out->m[3], r3);
+#else
 	out->m[0][0] = in1->m[0][0];
 	out->m[0][1] = in1->m[1][0];
 	out->m[0][2] = in1->m[2][0];
@@ -137,6 +183,7 @@ void Matrix4x4_Transpose (matrix4x4_t *out, const matrix4x4_t *in1)
 	out->m[3][1] = in1->m[1][3];
 	out->m[3][2] = in1->m[2][3];
 	out->m[3][3] = in1->m[3][3];
+#endif
 }
 
 #if 1
@@ -474,26 +521,54 @@ void Matrix4x4_Invert_Simple (matrix4x4_t *out, const matrix4x4_t *in1)
 
 void Matrix4x4_Interpolate (matrix4x4_t *out, matrix4x4_t *in1, matrix4x4_t *in2, double frac)
 {
+#ifdef MATRIX4x4_USE_NEON
+	float f = (float)frac;
+	float32x4_t a0 = vld1q_f32(in1->m[0]), b0 = vld1q_f32(in2->m[0]);
+	float32x4_t a1 = vld1q_f32(in1->m[1]), b1 = vld1q_f32(in2->m[1]);
+	float32x4_t a2 = vld1q_f32(in1->m[2]), b2 = vld1q_f32(in2->m[2]);
+	float32x4_t a3 = vld1q_f32(in1->m[3]), b3 = vld1q_f32(in2->m[3]);
+	vst1q_f32(out->m[0], vfmaq_n_f32(a0, vsubq_f32(b0, a0), f));
+	vst1q_f32(out->m[1], vfmaq_n_f32(a1, vsubq_f32(b1, a1), f));
+	vst1q_f32(out->m[2], vfmaq_n_f32(a2, vsubq_f32(b2, a2), f));
+	vst1q_f32(out->m[3], vfmaq_n_f32(a3, vsubq_f32(b3, a3), f));
+#else
 	int i, j;
 	for (i = 0;i < 4;i++)
 		for (j = 0;j < 4;j++)
 			out->m[i][j] = in1->m[i][j] + frac * (in2->m[i][j] - in1->m[i][j]);
+#endif
 }
 
 void Matrix4x4_Clear (matrix4x4_t *out)
 {
+#ifdef MATRIX4x4_USE_NEON
+	float32x4_t z = vdupq_n_f32(0.0f);
+	vst1q_f32(out->m[0], z);
+	vst1q_f32(out->m[1], z);
+	vst1q_f32(out->m[2], z);
+	vst1q_f32(out->m[3], z);
+#else
 	int i, j;
 	for (i = 0;i < 4;i++)
 		for (j = 0;j < 4;j++)
 			out->m[i][j] = 0;
+#endif
 }
 
 void Matrix4x4_Accumulate (matrix4x4_t *out, matrix4x4_t *in, double weight)
 {
+#ifdef MATRIX4x4_USE_NEON
+	float w = (float)weight;
+	vst1q_f32(out->m[0], vfmaq_n_f32(vld1q_f32(out->m[0]), vld1q_f32(in->m[0]), w));
+	vst1q_f32(out->m[1], vfmaq_n_f32(vld1q_f32(out->m[1]), vld1q_f32(in->m[1]), w));
+	vst1q_f32(out->m[2], vfmaq_n_f32(vld1q_f32(out->m[2]), vld1q_f32(in->m[2]), w));
+	vst1q_f32(out->m[3], vfmaq_n_f32(vld1q_f32(out->m[3]), vld1q_f32(in->m[3]), w));
+#else
 	int i, j;
 	for (i = 0;i < 4;i++)
 		for (j = 0;j < 4;j++)
 			out->m[i][j] += in->m[i][j] * weight;
+#endif
 }
 
 void Matrix4x4_Normalize (matrix4x4_t *out, matrix4x4_t *in1)
@@ -1164,7 +1239,17 @@ void Matrix4x4_FromArrayDoubleD3D (matrix4x4_t *out, const double in[4][4])
 
 void Matrix4x4_ToArrayFloatGL(const matrix4x4_t *in, float out[16])
 {
-#ifdef MATRIX4x4_OPENGLORIENTATION
+#ifdef MATRIX4x4_USE_NEON
+	float32x4_t r0 = vld1q_f32(in->m[0]);
+	float32x4_t r1 = vld1q_f32(in->m[1]);
+	float32x4_t r2 = vld1q_f32(in->m[2]);
+	float32x4_t r3 = vld1q_f32(in->m[3]);
+	matrix4x4_neon_transpose(&r0, &r1, &r2, &r3);
+	vst1q_f32(out +  0, r0);
+	vst1q_f32(out +  4, r1);
+	vst1q_f32(out +  8, r2);
+	vst1q_f32(out + 12, r3);
+#elif defined(MATRIX4x4_OPENGLORIENTATION)
 	out[ 0] = in->m[0][0];
 	out[ 1] = in->m[0][1];
 	out[ 2] = in->m[0][2];
@@ -1203,7 +1288,17 @@ void Matrix4x4_ToArrayFloatGL(const matrix4x4_t *in, float out[16])
 
 void Matrix4x4_FromArrayFloatGL (matrix4x4_t *out, const float in[16])
 {
-#ifdef MATRIX4x4_OPENGLORIENTATION
+#ifdef MATRIX4x4_USE_NEON
+	float32x4_t r0 = vld1q_f32(in +  0);
+	float32x4_t r1 = vld1q_f32(in +  4);
+	float32x4_t r2 = vld1q_f32(in +  8);
+	float32x4_t r3 = vld1q_f32(in + 12);
+	matrix4x4_neon_transpose(&r0, &r1, &r2, &r3);
+	vst1q_f32(out->m[0], r0);
+	vst1q_f32(out->m[1], r1);
+	vst1q_f32(out->m[2], r2);
+	vst1q_f32(out->m[3], r3);
+#elif defined(MATRIX4x4_OPENGLORIENTATION)
 	out->m[0][0] = in[0];
 	out->m[0][1] = in[1];
 	out->m[0][2] = in[2];
@@ -1634,6 +1729,14 @@ void Matrix4x4_ToBonePose7s(const matrix4x4_t *m, float origininvscale, short *p
 
 void Matrix4x4_Blend (matrix4x4_t *out, const matrix4x4_t *in1, const matrix4x4_t *in2, double blend)
 {
+#ifdef MATRIX4x4_USE_NEON
+	float b = (float)blend;
+	float ib = 1.0f - b;
+	vst1q_f32(out->m[0], vfmaq_n_f32(vmulq_n_f32(vld1q_f32(in1->m[0]), ib), vld1q_f32(in2->m[0]), b));
+	vst1q_f32(out->m[1], vfmaq_n_f32(vmulq_n_f32(vld1q_f32(in1->m[1]), ib), vld1q_f32(in2->m[1]), b));
+	vst1q_f32(out->m[2], vfmaq_n_f32(vmulq_n_f32(vld1q_f32(in1->m[2]), ib), vld1q_f32(in2->m[2]), b));
+	vst1q_f32(out->m[3], vfmaq_n_f32(vmulq_n_f32(vld1q_f32(in1->m[3]), ib), vld1q_f32(in2->m[3]), b));
+#else
 	double iblend = 1 - blend;
 	out->m[0][0] = in1->m[0][0] * iblend + in2->m[0][0] * blend;
 	out->m[0][1] = in1->m[0][1] * iblend + in2->m[0][1] * blend;
@@ -1651,12 +1754,24 @@ void Matrix4x4_Blend (matrix4x4_t *out, const matrix4x4_t *in1, const matrix4x4_
 	out->m[3][1] = in1->m[3][1] * iblend + in2->m[3][1] * blend;
 	out->m[3][2] = in1->m[3][2] * iblend + in2->m[3][2] * blend;
 	out->m[3][3] = in1->m[3][3] * iblend + in2->m[3][3] * blend;
+#endif
 }
 
 
 void Matrix4x4_Transform (const matrix4x4_t *in, const float v[3], float out[3])
 {
-#ifdef MATRIX4x4_OPENGLORIENTATION
+#ifdef MATRIX4x4_USE_NEON
+	float32x4_t vv = { v[0], v[1], v[2], 1.0f };
+	float32x4_t p0 = vmulq_f32(vld1q_f32(in->m[0]), vv);
+	float32x4_t p1 = vmulq_f32(vld1q_f32(in->m[1]), vv);
+	float32x4_t p2 = vmulq_f32(vld1q_f32(in->m[2]), vv);
+	float32x4_t s01 = vpaddq_f32(p0, p1);
+	float32x4_t s22 = vpaddq_f32(p2, p2);
+	float32x4_t res = vpaddq_f32(s01, s22);
+	out[0] = vgetq_lane_f32(res, 0);
+	out[1] = vgetq_lane_f32(res, 1);
+	out[2] = vgetq_lane_f32(res, 2);
+#elif defined(MATRIX4x4_OPENGLORIENTATION)
 	out[0] = v[0] * in->m[0][0] + v[1] * in->m[1][0] + v[2] * in->m[2][0] + in->m[3][0];
 	out[1] = v[0] * in->m[0][1] + v[1] * in->m[1][1] + v[2] * in->m[2][1] + in->m[3][1];
 	out[2] = v[0] * in->m[0][2] + v[1] * in->m[1][2] + v[2] * in->m[2][2] + in->m[3][2];
@@ -1669,7 +1784,16 @@ void Matrix4x4_Transform (const matrix4x4_t *in, const float v[3], float out[3])
 
 void Matrix4x4_Transform4 (const matrix4x4_t *in, const float v[4], float out[4])
 {
-#ifdef MATRIX4x4_OPENGLORIENTATION
+#ifdef MATRIX4x4_USE_NEON
+	float32x4_t vv = vld1q_f32(v);
+	float32x4_t p0 = vmulq_f32(vld1q_f32(in->m[0]), vv);
+	float32x4_t p1 = vmulq_f32(vld1q_f32(in->m[1]), vv);
+	float32x4_t p2 = vmulq_f32(vld1q_f32(in->m[2]), vv);
+	float32x4_t p3 = vmulq_f32(vld1q_f32(in->m[3]), vv);
+	float32x4_t s01 = vpaddq_f32(p0, p1);
+	float32x4_t s23 = vpaddq_f32(p2, p3);
+	vst1q_f32(out, vpaddq_f32(s01, s23));
+#elif defined(MATRIX4x4_OPENGLORIENTATION)
 	out[0] = v[0] * in->m[0][0] + v[1] * in->m[1][0] + v[2] * in->m[2][0] + v[3] * in->m[3][0];
 	out[1] = v[0] * in->m[0][1] + v[1] * in->m[1][1] + v[2] * in->m[2][1] + v[3] * in->m[3][1];
 	out[2] = v[0] * in->m[0][2] + v[1] * in->m[1][2] + v[2] * in->m[2][2] + v[3] * in->m[3][2];
@@ -1684,7 +1808,18 @@ void Matrix4x4_Transform4 (const matrix4x4_t *in, const float v[4], float out[4]
 
 void Matrix4x4_Transform3x3 (const matrix4x4_t *in, const float v[3], float out[3])
 {
-#ifdef MATRIX4x4_OPENGLORIENTATION
+#ifdef MATRIX4x4_USE_NEON
+	float32x4_t vv = { v[0], v[1], v[2], 0.0f };
+	float32x4_t p0 = vmulq_f32(vld1q_f32(in->m[0]), vv);
+	float32x4_t p1 = vmulq_f32(vld1q_f32(in->m[1]), vv);
+	float32x4_t p2 = vmulq_f32(vld1q_f32(in->m[2]), vv);
+	float32x4_t s01 = vpaddq_f32(p0, p1);
+	float32x4_t s22 = vpaddq_f32(p2, p2);
+	float32x4_t res = vpaddq_f32(s01, s22);
+	out[0] = vgetq_lane_f32(res, 0);
+	out[1] = vgetq_lane_f32(res, 1);
+	out[2] = vgetq_lane_f32(res, 2);
+#elif defined(MATRIX4x4_OPENGLORIENTATION)
 	out[0] = v[0] * in->m[0][0] + v[1] * in->m[1][0] + v[2] * in->m[2][0];
 	out[1] = v[0] * in->m[0][1] + v[1] * in->m[1][1] + v[2] * in->m[2][1];
 	out[2] = v[0] * in->m[0][2] + v[1] * in->m[1][2] + v[2] * in->m[2][2];
